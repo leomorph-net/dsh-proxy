@@ -198,12 +198,26 @@ try {
 	// ---- settings describe sees the section
 	const updated = settings.describe().find((row) => row.ns === 'dsh-proxy');
 	check('settings describe sees the new mode', updated?.value.mode === 'manual');
-	// ---- editing the profile patch directly follows the same live config path
+	// ---- editing the profile patch directly. The 0.1.x/0.2.2-rc.1 launcher
+	// watched the file and hot-reloaded it; newer launchers (0.2.2-rc.2 and
+	// later, where the patchReload manifest key no longer exists) read profile
+	// patches at boot only, and live switching belongs to the settings
+	// namespace — covered by the checks above. Assert whichever contract the
+	// running DSH implements.
+	const rcMatch = /0\.2\.2-rc\.(\d+)/.exec(checked.version ?? '');
+	const livePatchReload = !rcMatch || Number(rcMatch[1]) < 2;
 	writeFileSync(profile.patchPath, webPatch + '- id: dsh-proxy\n  config:\n    mode: direct\n');
-	await waitFor('profile patch switched to direct', () => getGlobalDispatcher() === baseline);
+	if (livePatchReload) {
+		await waitFor('profile patch switched to direct', () => getGlobalDispatcher() === baseline);
+	} else {
+		check('patch-file edits are boot-time on this DSH (live tree unchanged)',
+			settings.describe().find((row) => row.ns === 'dsh-proxy')?.value.mode === 'manual');
+	}
 	writeFileSync(profile.patchPath, webPatch + `- id: dsh-proxy\n  config:\n    mode: manual\n    proxy: ${proxyUrl}\n`);
-	await waitFor('profile patch switched back to manual', isOurs);
-	check('profile patch edits hot-reload the proxy', settings.describe().find((row) => row.ns === 'dsh-proxy')?.value.mode === 'manual');
+	if (livePatchReload) {
+		await waitFor('profile patch switched back to manual', isOurs);
+		check('profile patch edits hot-reload the proxy', settings.describe().find((row) => row.ns === 'dsh-proxy')?.value.mode === 'manual');
+	}
 
 	// ---- new loopback semantics through the same live Settings API
 	const fetchText = async (url) => (await (await fetch(url)).text());

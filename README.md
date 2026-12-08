@@ -13,7 +13,8 @@ in-process outbound request** — LLM providers, `web_search` / `web_fetch`,
 streamable-http MCP — through an HTTP(S) CONNECT or SOCKS5 proxy, and lets
 you **flip the proxy on, off, or to another server at runtime**, with zero
 restarts, either from the Web Settings → General → Network proxy control or
-by editing the `dsh-proxy` entry in the profile's `cordis.patch.yml` (hot-reloaded).
+by editing the `dsh-proxy` entry in the profile's `cordis.patch.yml` (re-read at
+the next start on DSH 0.2.2-rc.2+; earlier launchers reloaded it live).
 The GIF above uses real screenshots from an isolated DSH Web profile: the sidebar
 proxy icon, Direct / Follow system / Manual quick switcher, and Settings → General
 → Network proxy with the host-applied route snapshot. The endpoint is illustrative;
@@ -73,7 +74,7 @@ authenticated upstream) instead of embedding `user:pass@` in the URL.
 
 ## Install
 
-DSH compatibility is declared in top-level `engines.dsh`: `>=0.1.7-rc.1 <0.2.2-0 || 0.2.2-rc.1`. The `0.2.2-rc.1` runtime is verified; later releases require separate validation.
+DSH compatibility is declared in top-level `engines.dsh`: `>=0.1.7-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <=0.2.2-rc.5`. The `0.2.2-rc.5` runtime is verified by the boot probe and the Web GUI; later releases require separate validation.
 
 In the target profile directory (`~/.config/dsh/profiles/<name>/`):
 
@@ -82,7 +83,7 @@ In the target profile directory (`~/.config/dsh/profiles/<name>/`):
    ```json
    {
      "dependencies": {
-       "@tr1v3r/dsh-proxy": "^0.2.6"
+       "@tr1v3r/dsh-proxy": "^0.2.7"
      },
      "dsh": {
        "profile": {
@@ -108,8 +109,9 @@ In the target profile directory (`~/.config/dsh/profiles/<name>/`):
 In the Web profile, use the icon-only **Proxy status** control in the sidebar footer
 (above Settings) to check the selected mode on hover/focus or in its menu and switch
 between Direct, Follow system, and Manual proxy
-without leaving the main screen. The menu uses the same settings namespace and updates
-when the profile patch changes externally. The tooltip shows the manual endpoint with
+without leaving the main screen. The menu uses the same settings namespace and
+follows external patch edits once they are applied (at the next start on DSH
+0.2.2-rc.2+). The tooltip shows the manual endpoint with
 credentials masked; Follow system reflects the *selected mode*, not a guarantee that
 the host detected a usable proxy (consult DSH logs for the effective route). A missing
 manual URL cannot be activated from the quick menu. To edit the URL, bypass hosts, or
@@ -120,8 +122,10 @@ Follow system, or Manual proxy from the dropdown; mode changes apply immediately
 without an Apply button. In Manual mode, enter an HTTP(S)/SOCKS5 URL and bypass
 hosts (one per line); text fields save on blur, while the child-process env switch
 saves on change. Invalid URLs are not saved. The UI writes the **same** `dsh-proxy`
-profile entry. Editing the profile patch remains supported and refreshes the UI; a
-revision fence prevents a stale edit from silently overwriting an external change.
+profile entry. Editing the profile patch remains supported — it is re-read at
+the next start on DSH 0.2.2-rc.2+ (earlier launchers reloaded it live) — and a
+revision fence prevents a stale settings edit from silently overwriting an
+external change.
 
 ![Manual proxy settings in the DSH Web interface](docs/assets/proxy-manual-settings.png)
 
@@ -130,7 +134,8 @@ The selector offers all three routing modes:
 ![Network proxy mode menu: Direct, Follow system, Manual proxy](docs/assets/proxy-modes.png)
 
 Alternatively, add this override to
-`~/.config/dsh/profiles/<name>/cordis.patch.yml` (hot-reloaded, no restart).
+`~/.config/dsh/profiles/<name>/cordis.patch.yml` (applied at the next start on
+DSH 0.2.2-rc.2+; live switching happens through the settings UI).
 If the file already contains entries, append this item to the YAML list, or edit
 the existing `dsh-proxy` item.
 The `mode` key picks `direct`, `system`, or `manual`:
