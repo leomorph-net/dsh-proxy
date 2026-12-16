@@ -56,6 +56,37 @@ export interface SwitchEngine {
 	apply(config: ProxySection): void;
 	restore(): void;
 	getStatus(): RouteStatus | null;
+	/** Activate per-session routing (called when the agent registry mounts). */
+	setSessionResolver(resolveSessionRoute: () => SessionRoute | null): void;
+	/** Retire cached route dispatchers whose route key no longer exists. */
+	syncSessionRoutes(keys: string[]): void;
+}
+
+/** Modes a per-session route accepts (absence follows the global mode). */
+export type SessionRouteMode = 'direct' | 'system' | 'manual';
+
+/** Normalized per-session route (output of normalizeSessionRoute). */
+export interface SessionRoute {
+	mode: SessionRouteMode;
+	/** manual only. */
+	proxy?: string;
+	noProxy: string[];
+	bypassLoopback: boolean;
+}
+
+/** One table entry as returned by list(). */
+export type SessionRouteEntry = SessionRoute & { sessionId: string };
+
+export interface SessionRouteTable {
+	setPruner(isAlive: (sessionId: string) => boolean): void;
+	onChange(listener: (keys: string[]) => void): void;
+	set(sessionId: string, route: SessionRoute | null): void;
+	get(sessionId: string): SessionRoute | null;
+	list(): SessionRouteEntry[];
+	size(): number;
+	prune(): void;
+	load(): void;
+	save(): void;
 }
 
 export const name: string;
@@ -65,6 +96,7 @@ export const PROXY_ONLY_ENV_KEYS: string[];
 export const NO_PROXY_ENV_KEYS: string[];
 export const PROXY_ENV_KEYS: string[];
 export const PROXY_MODES: ProxyModeValue[];
+export const SESSION_ROUTE_MODES: SessionRouteMode[];
 export const ProxyMode: unknown;
 export const Config: unknown;
 
@@ -82,5 +114,25 @@ export function detectSystemProxy(
 	platform?: string,
 	env?: Record<string, string | undefined>
 ): SystemProxySpec | null;
-export function createEngine(logger: unknown): SwitchEngine;
+export function createEngine(
+	logger: unknown,
+	hooks?: { onSessionRouterCreated?(router: DispatcherLike): void }
+): SwitchEngine;
+export function sessionIdOf(agent: unknown): string | null;
+export function normalizeSessionRoute(
+	input: unknown,
+	defaults?: { bypassLoopback?: boolean }
+): SessionRoute;
+export function sessionRouteKey(route: SessionRoute): string;
+export function createSessionRouteTable(options?: {
+	dir?: string;
+	logger?: unknown;
+	bypassLoopbackDefault?: boolean;
+}): SessionRouteTable;
+export function createProxyCommandHandler(deps: {
+	table?: SessionRouteTable;
+	getStatus?: () => RouteStatus | null;
+	logger?: unknown;
+}): (invocation: { agent?: unknown; rawInput?: string }) => Promise<{ kind: 'success' | 'error'; text?: string }>;
+export const SessionRoutingDispatcher: DispatcherLike;
 export function apply(ctx: Context, config?: ProxySection | { get(): ProxySection }): void;

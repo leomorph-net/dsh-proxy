@@ -58,23 +58,30 @@ test('applied snapshots are redacted, copied, read-only and protocol-specific', 
 	assert.equal(engine.getStatus().route, 'socks5');
 });
 
-test('optional authenticated Fetch route reads snapshots without applying configuration', async (t) => {
+test('optional authenticated Fetch routes read snapshots without applying configuration', async (t) => {
 	isolated(t);
 	const handlers = new Map();
-	let route;
+	const routes = new Map();
 	apply({
 		on: (name, handler) => handlers.set(name, handler),
 		inject: (services, callback) => {
-			if (services[0] === 'connection') callback({ connection: { fetch: { register: (value) => { route = value; } } } });
+			if (services[0] === 'connection') callback({ connection: { fetch: { register: (value) => { routes.set(value.path, value); } } } });
 		}
 	}, { mode: 'direct' });
 	t.after(() => handlers.get('dispose')());
 	const dispatcher = getGlobalDispatcher();
-	assert.equal(route.path, '/api/dsh-proxy/status');
-	assert.deepEqual(route.methods, ['GET']);
-	const response = route.fetch();
+	const statusRoute = routes.get('/api/dsh-proxy/status');
+	assert.ok(statusRoute, 'status route registered');
+	assert.deepEqual(statusRoute.methods, ['GET']);
+	const response = statusRoute.fetch();
 	assert.equal(response.headers.get('cache-control'), 'no-store');
 	assert.equal((await response.json()).route, 'baseline');
+	const sessionRoute = routes.get('/api/dsh-proxy/session-routes');
+	assert.ok(sessionRoute, 'session routes registered');
+	assert.deepEqual(sessionRoute.methods, ['GET', 'POST']);
+	const snapshot = await sessionRoute.fetch(new Request('http://host/api/dsh-proxy/session-routes')).then((r) => r.json());
+	assert.equal(snapshot.global.route, 'baseline');
+	assert.deepEqual(snapshot.routes, []);
 	assert.equal(getGlobalDispatcher(), dispatcher);
 });
 

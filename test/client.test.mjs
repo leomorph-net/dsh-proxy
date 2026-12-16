@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
 
-function mountClient(react = { createElement: (...args) => args }) {
+function mountClient(react = { createElement: (...args) => args }, extras = {}) {
 	let registration;
 	const context = {
 		window: { __ModuleLoader__: { load: (module) => { registration = module; } } },
@@ -15,7 +15,8 @@ function mountClient(react = { createElement: (...args) => args }) {
 			querySelector: () => null,
 			createElement: () => ({ dataset: {} }),
 			head: { appendChild: () => {} }
-		}
+		},
+		...extras
 	};
 	runInNewContext(source, context);
 	return registration.factory((id) => {
@@ -36,7 +37,7 @@ test('Web client is discoverable by the DSH module loader', () => {
 	assert.ok(pkg.files.includes('lib'));
 });
 
-test('client registers a General settings row backed by the existing namespace', () => {
+test('client registers a standalone settings section backed by the existing namespace', () => {
 	const client = mountClient();
 	assert.deepEqual(Array.from(client.inject), ['slots', 'locale', 'configForms']);
 	let bound;
@@ -47,17 +48,27 @@ test('client registers a General settings row backed by the existing namespace',
 		locale: { register: () => () => {}, bind: () => (key) => key },
 		configForms: { get: (entryId) => { bound = entryId; return scope; } },
 		slots: {
-			inject: (name, callback) => { assert.ok(['settings.general.item', 'sidebar.footer.action'].includes(name)); callback(); },
+			inject: (name, callback) => { assert.ok(['settings.section', 'sidebar.footer.action', 'conversation.input.left'].includes(name)); callback(); },
 			register: (options, component) => { rows.set(options.name, { options, component }); }
 		}
 	};
 	client.apply(ctx);
 	assert.equal(bound, 'dsh-proxy');
-	assert.equal(rows.get('settings.general.item').options.id, 'dsh-proxy');
-	assert.equal(rows.get('settings.general.item').options.inject().scope, scope);
+	const section = rows.get('settings.section');
+	assert.equal(section.options.id, 'dsh-proxy');
+	assert.equal(typeof section.options.label, 'function', 'section nav entry carries a label');
+	assert.equal(section.options.label(), 'quickLabel');
+	assert.equal(section.options.inject().scope, scope);
 	assert.equal(rows.get('sidebar.footer.action').options.id, 'dsh-proxy-status');
 	assert.equal(rows.get('sidebar.footer.action').options.inject().scope, scope);
 	assert.equal(typeof rows.get('sidebar.footer.action').component, 'function');
+	const sessionSeat = rows.get('conversation.input.left');
+	assert.equal(sessionSeat.options.id, 'dsh-proxy-session');
+	const sessionProps = sessionSeat.options.inject('sess-42');
+	assert.equal(sessionProps.sessionId, 'sess-42');
+	assert.equal(typeof sessionProps.t, 'function');
+	assert.equal(sessionProps.scope, scope);
+	assert.equal(typeof sessionSeat.component, 'function');
 });
 
 test('proxy mode uses the DSH menu primitive with no Apply button', () => {
@@ -80,8 +91,10 @@ function quickHarness(initial, locale) {
 			return new Promise((resolve) => pending.push(resolve));
 		}
 	};
-	const states = [];
-	let cursor = 0;
+	// Per-component hook stores: the sidebar quick and the settings row mount
+	// alternately, and useState slots must not bleed across them.
+	const stores = { quick: { states: [], cursor: 0 }, row: { states: [], cursor: 0 } };
+	let active = stores.quick;
 	const effects = [];
 	const react = {
 		createElement: (type, props, ...children) => {
@@ -91,13 +104,16 @@ function quickHarness(initial, locale) {
 		useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
 		useCallback: (fn) => fn,
 		useState: (initialState) => {
-			const index = cursor++;
-			if (!(index in states)) states[index] = typeof initialState === 'function' ? initialState() : initialState;
-			return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+			const index = active.cursor++;
+			if (!(index in active.states)) states_init(active, index, initialState);
+			return [active.states[index], (next) => { active.states[index] = typeof next === 'function' ? next(active.states[index]) : next; }];
 		},
-		useRef: (initialValue) => { const index = cursor++; return states[index] ??= { current: initialValue }; },
+		useRef: (initialValue) => { const index = active.cursor++; return active.states[index] ??= { current: initialValue }; },
 		useEffect: (effect) => { effects.push(effect); }
 	};
+	function states_init(store, index, initialState) {
+		store.states[index] = typeof initialState === 'function' ? initialState() : initialState;
+	}
 	const client = mountClient(react);
 	let quick;
 	let row;
@@ -113,11 +129,11 @@ function quickHarness(initial, locale) {
 		configForms: { get: () => scope },
 		slots: { inject: (_name, fn) => fn(), register: (options, component) => {
 			if (options.name === 'sidebar.footer.action') quick = component;
-			if (options.name === 'settings.general.item') row = component;
+			if (options.name === 'settings.section') row = component;
 		} }
 	});
-	const render = (wide = true) => { cursor = 0; return quick({ scope, t, wide }); };
-	const renderRow = () => { cursor = 0; return row({ scope, t }); };
+	const render = (wide = true) => { active = stores.quick; active.cursor = 0; return quick({ scope, t, wide }); };
+	const renderRow = () => { active = stores.row; active.cursor = 0; return row({ scope, t }); };
 	const walk = (tree, predicate) => {
 		if (!tree || typeof tree !== 'object') return null;
 		if (predicate(tree)) return tree;
@@ -132,8 +148,8 @@ function quickHarness(initial, locale) {
 		set: (next) => { snapshot = next; changed(); },
 		statusHarness: (readStatus) => {
 			const component = walk(renderRow(), (node) => node.type?.name === 'RouteStatus').type;
-			states.length = 0; effects.length = 0;
-			return (revision = 1) => { cursor = 0; return component({ readStatus, revision, t }); };
+			stores.row.states.length = 0; effects.length = 0;
+			return (revision = 1) => { active = stores.row; active.cursor = 0; return component({ readStatus, revision, t }); };
 		}
 	};
 }
@@ -268,8 +284,7 @@ test('route status translates every host code using registered Chinese and Engli
 	}
 });
 
-test('unknown or missing host codes use safe localized fallback, never raw host data', async () => {
-	for (const [locale, expected] of [['zh', '未知路由状态'], ['en', 'unknown route status']]) {
+test('unknown or missing host codes use safe localized fallback, never raw host data', async () => {	for (const [locale, expected] of [['zh', '未知路由状态'], ['en', 'unknown route status']]) {
 		for (const code of ['future-error', 'https://user:secret@host/error', '__proto__', null, undefined, 42]) {
 			const h = quickHarness(snapshot('direct'), locale);
 			const render = h.statusHarness(async () => ({ ok: true, value: {
@@ -311,4 +326,125 @@ test('route status drops stale replies, handles unavailable transport, and fence
 	await Promise.resolve();
 	assert.doesNotMatch(JSON.stringify(render()), /after-unmount/);
 	assert.equal(h.calls.length, 0, 'reading status never writes config');
+});
+
+
+/* ------------------------------------------------ session seat: proxy list */
+
+function sessionHarness({ settings, info = null } = {}) {
+	const calls = [];
+	const effects = [];
+	const states = [];
+	let cursor = 0;
+	let response = info === null ? { ok: false } : { ok: true, json: async () => info };
+	const react = {
+		createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
+		useState: (init) => {
+			const index = cursor++;
+			if (!(index in states)) states[index] = typeof init === 'function' ? init() : init;
+			return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+		},
+		useCallback: (fn) => fn,
+		useRef: (initialValue) => { const index = cursor++; return states[index] ??= { current: initialValue }; },
+		useEffect: (effect) => { effects.push(effect); },
+		useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot()
+	};
+	const scope = {
+		getSnapshot: () => ({ status: 'ready', value: settings ?? {}, user: {}, revision: 1, writable: true }),
+		subscribe: () => () => {}
+	};
+	const client = mountClient(react, {
+		fetch: async (url, init) => { calls.push({ url, init }); return response; },
+		AbortSignal: { timeout: () => undefined }
+	});
+	let seat;
+	client.apply({
+		effect: (callback) => callback(),
+		locale: { register: () => () => {}, bind: () => (key) => key },
+		configForms: { get: () => scope },
+		slots: { inject: (_name, fn) => fn(), register: (options, component) => { if (options.id === 'dsh-proxy-session') seat = component; } }
+	});
+	const render = () => { cursor = 0; return seat({ sessionId: 's-1', t: (key) => key, scope }); };
+	const flush = async () => {
+		for (const effect of effects.splice(0)) effect();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	};
+	const menu = (tree) => {
+		const walk = (node) => {
+			if (!node || typeof node !== 'object') return null;
+			if (Array.isArray(node.props?.items)) return node;
+			for (const child of node.props?.children ?? []) {
+				const found = walk(child);
+				if (found) return found;
+			}
+			return walk(node.props?.anchor);
+		};
+		const found = walk(tree);
+		assert.ok(found, 'session menu node found');
+		return found;
+	};
+	return { render, flush, calls, menu, setResponse: (value) => { response = value; } };
+}
+
+test('session seat builds its menu from the settings proxy list', async () => {
+	const h = sessionHarness({
+		settings: { mode: 'direct', proxies: [{ name: '公司代理', url: 'http://user:secret@a:1' }, { name: '', url: 'socks5://b:2' }] },
+		info: { global: { selectedMode: 'direct' }, routes: [] }
+	});
+	h.render(); // mounts the seat and schedules the route fetch
+	await h.flush();
+	const menu = h.menu(h.render());
+	assert.deepEqual(Array.from(menu.props.items, (item) => item.id), ['follow', 'direct', 'url:http://user:secret@a:1', 'url:socks5://b:2']);
+	assert.equal(menu.props.items[2].label, '公司代理');
+	assert.equal(menu.props.items[3].label, 'socks5://b:2', 'unnamed entries show the redacted endpoint');
+	// Visible labels never carry credentials; ids intentionally keep the real
+	// URL so the POST can reference it.
+	assert.doesNotMatch(JSON.stringify(Array.from(menu.props.items, (item) => item.label)), /secret/);
+	assert.equal(menu.props.selectedId, 'follow');
+
+	// Picking a named proxy posts its real URL, never the redacted form.
+	h.setResponse({ ok: true, json: async () => ({ global: { selectedMode: 'direct' }, routes: [{ sessionId: 's-1', mode: 'manual', proxy: 'socks5://b:2' }] }) });
+	await menu.props.onSelect('url:socks5://b:2');
+	assert.equal(h.calls.length, 2, 'GET on mount + POST on pick');
+	assert.equal(h.calls[1].init.method, 'POST');
+	assert.deepEqual(JSON.parse(h.calls[1].init.body), { sessionId: 's-1', route: { mode: 'manual', proxy: 'socks5://b:2' } });
+	const tree = h.render();
+	assert.equal(tree.props['data-session'], 'on');
+	assert.equal(h.menu(tree).props.selectedId, 'url:socks5://b:2');
+});
+
+test('session seat keeps an out-of-list override visible and empty lists non-selectable', async () => {
+	const h = sessionHarness({
+		settings: { mode: 'direct' },
+		info: { global: { selectedMode: 'direct' }, routes: [{ sessionId: 's-1', mode: 'manual', proxy: 'http://***@custom:9' }] }
+	});
+	h.render(); // mounts the seat and schedules the route fetch
+	await h.flush();
+	const menu = h.menu(h.render());
+	assert.deepEqual(Array.from(menu.props.items, (item) => item.id), ['follow', 'direct', 'empty', 'url:http://***@custom:9']);
+	assert.equal(menu.props.items[2].disabled, true, 'the empty-list hint is not selectable');
+	assert.match(menu.props.items[3].label, /sessionCustom/);
+	// Re-picking the current route is a no-op (no extra POST).
+	await menu.props.onSelect('url:http://***@custom:9');
+	assert.equal(h.calls.length, 1, 'GET only');
+});
+
+
+test('the proxy list renders as a table control with an empty state', () => {
+	const populated = quickHarness({
+		status: 'ready', value: { mode: 'direct', proxies: [{ name: 'a', url: 'http://a:1' }, { name: '', url: 'socks5://b:2' }] },
+		user: {}, revision: 1, writable: true
+	});
+	const tree = populated.renderRow();
+	const table = populated.walk(tree, (node) => node.props?.className === 'dshProxyTable');
+	assert.ok(table, 'table control rendered');
+	assert.equal(table.props.role, 'table');
+	assert.ok(populated.walk(tree, (node) => node.props?.className === 'dshProxyTableHead'), 'header row present');
+	const rowCount = JSON.stringify(tree).split('"dshProxyTableRow"').length - 1;
+	assert.equal(rowCount, 2, 'one grid row per configured proxy');
+
+	const empty = quickHarness({ status: 'ready', value: { mode: 'direct' }, user: {}, revision: 1, writable: true });
+	const emptyTree = empty.renderRow();
+	assert.ok(empty.walk(emptyTree, (node) => node.props?.className === 'dshProxyTableEmpty'), 'empty state hint rendered');
+	assert.doesNotMatch(JSON.stringify(emptyTree), /dshProxyTableRow"/, 'no data rows when the list is empty');
 });

@@ -12,7 +12,7 @@
 in-process outbound request** — LLM providers, `web_search` / `web_fetch`,
 streamable-http MCP — through an HTTP(S) CONNECT or SOCKS5 proxy, and lets
 you **flip the proxy on, off, or to another server at runtime**, with zero
-restarts, either from the Web Settings → General → Network proxy control or
+restarts, either from the Web Settings → Network proxy control or
 by editing the `dsh-proxy` entry in the profile's `cordis.patch.yml` (re-read at
 the next start on DSH 0.2.2-rc.2+; earlier launchers reloaded it live).
 The GIF above uses real screenshots from an isolated DSH Web profile: the sidebar
@@ -115,13 +115,17 @@ follows external patch edits once they are applied (at the next start on DSH
 credentials masked; Follow system reflects the *selected mode*, not a guarantee that
 the host detected a usable proxy (consult DSH logs for the effective route). A missing
 manual URL cannot be activated from the quick menu. To edit the URL, bypass hosts, or
-child-process export, open Settings → General → Network proxy.
+child-process export, open Settings → Network proxy.
 
-In Settings → General → Network proxy, select Direct,
+**Network proxy** is a standalone settings module, a peer of **General**. Select Direct,
 Follow system, or Manual proxy from the dropdown; mode changes apply immediately,
 without an Apply button. In Manual mode, enter an HTTP(S)/SOCKS5 URL and bypass
 hosts (one per line); text fields save on blur, while the child-process env switch
-saves on change. Invalid URLs are not saved. The UI writes the **same** `dsh-proxy`
+saves on change. Invalid URLs are not saved. The **proxy list** renders as a table
+control (name / URL / action columns, row hover highlight, an empty-state hint) and
+takes any number of named entries (`name` + `url`, rows save on blur, invalid URLs
+stay in the draft), stored under the section's `proxies` field — it feeds the
+per-session switcher and never influences the global mode. The UI writes the **same** `dsh-proxy`
 profile entry. Editing the profile patch remains supported — it is re-read at
 the next start on DSH 0.2.2-rc.2+ (earlier launchers reloaded it live) — and a
 revision fence prevents a stale settings edit from silently overwriting an
@@ -182,9 +186,51 @@ dsh-proxy: direct (mode: direct)
 (Userinfo in the proxy URL is redacted in logs. `system` mode follows the
 ambient env/OS proxy, so it never writes those env vars itself.)
 
+## Session-scoped routing
+
+Beyond the global mode, a **single conversation** can override the outbound
+route. This requires the Host to mount the agent registry (`agents` service):
+DSH's agent loop wraps every turn in an AsyncLocalStorage "initiator"
+boundary, and the plugin reads that boundary at dispatch time to attribute an
+outbound request to its conversation. Requests outside any boundary
+(background work, keep-alives of process-level MCP connections) are untouched
+and keep following the global mode; deployments without the `agents` service
+degrade to the plain global behavior, leaving the global dispatcher slot
+unchanged.
+
+- **`/proxy` slash command** (run inside the target conversation):
+  - `/proxy` — show the global route and this session's override
+  - `/proxy off` — follow the global route again
+  - `/proxy direct` / `/proxy system` — direct / follow system for this session
+  - `/proxy manual <url>` — route this session through an HTTP(S)/SOCKS5 proxy
+- **Conversation-window button**: a globe icon left of the composer input
+  (same configuration family as Settings → Network proxy). Its menu
+  lists Follow global, Direct, and every entry of the settings **proxy list**
+  (by name, or the redacted endpoint when unnamed); an existing override whose
+  URL is not in the list (e.g. set via `/proxy manual <url>`) stays visible and
+  re-selectable, and the icon dot highlights while the session has its own
+  route.
+- **Authenticated endpoint**: `GET /api/dsh-proxy/session-routes` returns the
+  global status plus the redacted session route list; `POST { sessionId,
+  route }` sets one override (`route: null` clears it).
+- **Persistence**: `$DSH_HOME/dsh-proxy/session-routes.json`, kept across
+  restarts; entries are pruned against the agent registry once their session
+  is gone.
+- **A session route honors the same loopback bypass (`bypassLoopback`, default
+  true) and `noProxy` rules as the global section; each route value gets its
+  own dispatcher instance, so pools are never shared across routes.**
+
+| Traffic | Per-session routing |
+| --- | --- |
+| LLM provider requests issued inside the conversation | ✅ |
+| `web_search` / `web_fetch` tool calls | ✅ |
+| streamable-http MCP | ⚠️ first in-session requests only; keep-alive/reconnects fall back to global |
+| Child-process env (curl/git …) | ❌ still follows the global `exportEnv` |
+| Standalone built-in browser | ❌ |
+
 ## Applied route snapshot
 
-The General settings row can read the host's **last applied default route**
+The Network proxy settings section can read the host's **last applied default route**
 through an optional, authenticated Connection Fetch route. It shows the selected mode,
 source, separately redacted HTTP/HTTPS endpoints, bypass policy, generation and
 stable apply/fallback code. Refresh explicitly after a save if the host has not
