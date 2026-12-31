@@ -74,7 +74,7 @@ authenticated upstream) instead of embedding `user:pass@` in the URL.
 
 ## Install
 
-DSH compatibility is declared in top-level `engines.dsh`: `>=0.1.7-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <=0.2.2-rc.5`. The `0.2.2-rc.5` runtime is verified by the boot probe and the Web GUI; later releases require separate validation.
+DSH compatibility is declared in top-level `engines.dsh`: `>=0.1.7-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <=0.2.2-rc.5 || >=0.4.0-rc.1 <0.5.0-0`. The `0.2.2-rc.5` and `0.4.0-rc.1` runtimes are verified by the boot probe and the Web GUI.
 
 In the target profile directory (`~/.config/dsh/profiles/<name>/`):
 

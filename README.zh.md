@@ -60,7 +60,7 @@ dispatcher 槽位（`Symbol.for('undici.globalDispatcher.1')`）。本插件接�
 
 ## 安装
 
-DSH 兼容范围通过顶层 `engines.dsh` 声明：`>=0.1.7-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <=0.2.2-rc.5`。已通过 boot probe 与 Web GUI 验证 `0.2.2-rc.5`，后续版本需单独验证。
+DSH 兼容范围通过顶层 `engines.dsh` 声明：`>=0.1.7-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <=0.2.2-rc.5 || >=0.4.0-rc.1 <0.5.0-0`。已通过 boot probe 与 Web GUI 验证 `0.2.2-rc.5` 和 `0.4.0-rc.1`。
 
 在目标 profile 目录（`~/.config/dsh/profiles/<name>/`）：
 
